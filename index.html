@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Excel to PDF Converter</title>
+    
+    <!-- Google Fonts for Material Typography -->
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&family=Noto+Sans+JP:wght@300;400;500;700&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Tailwind Configuration for Custom Colors (Calm Theme) -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Roboto', 'Noto Sans JP', 'sans-serif'],
+                    },
+                    colors: {
+                        primary: '#475569', // slate-600
+                        primaryLight: '#64748b', // slate-500
+                        accent: '#0f766e', // teal-700
+                        accentHover: '#0d9488', // teal-600
+                        surface: '#ffffff',
+                        background: '#f8fafc', // slate-50
+                    },
+                    boxShadow: {
+                        'md': '0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03)',
+                        'lg': '0 10px 15px -3px rgba(0, 0, 0, 0.05), 0 4px 6px -2px rgba(0, 0, 0, 0.025)',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Required Libraries -->
+    <!-- SheetJS for Excel Parsing -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- html2pdf for PDF Generation (Handles Japanese fonts natively via browser engine) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <!-- JSZip for bundling PDFs -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+    <style>
+        /* Material Ripple Effect Base */
+        .ripple {
+            position: relative;
+            overflow: hidden;
+            transform: translate3d(0, 0, 0);
+        }
+        .ripple:after {
+            content: "";
+            display: block;
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+            background-image: radial-gradient(circle, #fff 10%, transparent 10.01%);
+            background-repeat: no-repeat;
+            background-position: 50%;
+            transform: scale(10, 10);
+            opacity: 0;
+            transition: transform .5s, opacity 1s;
+        }
+        .ripple:active:after {
+            transform: scale(0, 0);
+            opacity: .2;
+            transition: 0s;
+        }
+        
+        /* Drag & Drop Active State */
+        .drag-active {
+            border-color: #0f766e;
+            background-color: #f0fdfa;
+        }
+
+        /* PDF Render Container (Placed behind other elements to hide it, but keep it in viewport) */
+        .pdf-print-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: -100; /* 画面の最背面に配置して見えなくする */
+            width: 794px; /* A4 width roughly at 96dpi */
+            padding: 20px;
+            background: white;
+            color: #333;
+        }
+        .pdf-print-container table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 11px;
+            margin-top: 10px;
+        }
+        .pdf-print-container th, .pdf-print-container td {
+            border: 1px solid #cbd5e1;
+            padding: 6px 8px;
+            text-align: left;
+            word-break: break-all;
+        }
+        .pdf-print-container td:empty::after {
+            content: "\00a0"; /* 空のセルが潰れないようにする */
+        }
+        .pdf-print-container th {
+            background-color: #f1f5f9;
+            font-weight: 500;
+        }
+    </style>
+</head>
+<body class="bg-background text-primary min-h-screen flex items-center justify-center p-4 antialiased relative">
+
+    <main class="w-full max-w-2xl bg-transparent">
+            <div class="text-center mb-8">
+                <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-slate-100 text-primary mb-4">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                </div>
+                <h1 class="text-2xl font-medium text-slate-800 tracking-tight">エクセルからPDFへ分割</h1>
+                <p class="text-sm text-primaryLight mt-2">ファイルの各シートを読み込み、個別のPDFとしてZIPで一括ダウンロードします。</p>
+            </div>
+
+            <!-- Dropzone -->
+            <div id="dropzone" class="border-2 border-dashed border-slate-300 rounded-xl p-10 text-center cursor-pointer hover:bg-slate-50 transition-colors group">
+                <input type="file" id="fileInput" class="hidden" accept=".xlsx, .xls, .csv" />
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 mx-auto text-slate-400 group-hover:text-accent transition-colors mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                </svg>
+                <p class="text-base font-medium text-slate-600 mb-1">ファイルを選択するか、ここにドラッグ＆ドロップ</p>
+                <p class="text-xs text-slate-400">対応形式: .xlsx, .xls</p>
+                <div id="selectedFileName" class="mt-4 text-sm font-medium text-accent hidden bg-teal-50 py-2 px-4 rounded-md inline-block"></div>
+            </div>
+
+            <!-- Action Button -->
+            <div class="mt-8 text-center">
+                <button id="convertBtn" disabled class="ripple w-full sm:w-auto px-8 py-3 bg-slate-300 text-slate-500 rounded-lg font-medium shadow-sm cursor-not-allowed transition-all duration-300">
+                    PDFに変換する
+                </button>
+            </div>
+
+            <!-- Progress Overlay (Hidden by default) -->
+            <div id="progressOverlay" class="absolute inset-0 bg-white/95 backdrop-blur-sm z-10 flex flex-col items-center justify-center hidden opacity-0 transition-opacity duration-300 rounded-2xl">
+                <div class="w-16 h-16 border-4 border-slate-200 border-t-accent rounded-full animate-spin mb-6"></div>
+                <h3 class="text-lg font-medium text-slate-800 mb-2">変換処理中...</h3>
+                <p id="progressText" class="text-sm text-slate-500 mb-6">準備しています</p>
+                
+                <!-- Progress Bar -->
+                <div class="w-64 h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div id="progressBar" class="h-full bg-accent w-0 transition-all duration-300"></div>
+                </div>
+            </div>
+
+            <!-- Success Overlay (Hidden by default) -->
+            <div id="successOverlay" class="absolute inset-0 bg-white z-20 flex flex-col items-center justify-center hidden opacity-0 transition-opacity duration-300 rounded-2xl">
+                <div class="w-16 h-16 bg-teal-100 text-accent rounded-full flex items-center justify-center mb-4">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                    </svg>
+                </div>
+                <h3 class="text-xl font-medium text-slate-800 mb-2">完了しました！</h3>
+                <p class="text-sm text-slate-500 mb-8 text-center px-6">ZIPファイルのダウンロードが自動的に開始されます。</p>
+                <button id="resetBtn" class="ripple px-6 py-2 border border-slate-300 text-slate-600 rounded-lg font-medium hover:bg-slate-50 transition-colors">
+                    別のファイルを変換する
+                </button>
+            </div>
+
+        </div>
+        
+        <p class="text-center text-xs text-slate-400 mt-6">
+            ※ 処理はすべてお使いのブラウザ上で行われます。サーバーへのデータ送信は行われません。
+        </p>
+    </main>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const dropzone = document.getElementById('dropzone');
+            const fileInput = document.getElementById('fileInput');
+            const selectedFileName = document.getElementById('selectedFileName');
+            const convertBtn = document.getElementById('convertBtn');
+            const progressOverlay = document.getElementById('progressOverlay');
+            const progressBar = document.getElementById('progressBar');
+            const progressText = document.getElementById('progressText');
+            const successOverlay = document.getElementById('successOverlay');
+            const resetBtn = document.getElementById('resetBtn');
+
+            let currentFile = null;
+
+            // --- Drag & Drop Handlers ---
+            ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+                dropzone.addEventListener(eventName, preventDefaults, false);
+            });
+
+            function preventDefaults(e) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+
+            ['dragenter', 'dragover'].forEach(eventName => {
+                dropzone.addEventListener(eventName, () => dropzone.classList.add('drag-active'), false);
+            });
+
+            ['dragleave', 'drop'].forEach(eventName => {
+                dropzone.addEventListener(eventName, () => dropzone.classList.remove('drag-active'), false);
+            });
+
+            dropzone.addEventListener('drop', (e) => {
+                const dt = e.dataTransfer;
+                const files = dt.files;
+                handleFiles(files);
+            });
+
+            // --- Click to Upload ---
+            dropzone.addEventListener('click', () => fileInput.click());
+            fileInput.addEventListener('change', function() {
+                handleFiles(this.files);
+            });
+
+            // --- File Selection Logic ---
+            function handleFiles(files) {
+                if (files.length === 0) return;
+                
+                const file = files[0];
+                const validExtensions = ['.xlsx', '.xls', '.csv'];
+                const fileExtension = file.name.substring(file.name.lastIndexOf('.')).toLowerCase();
+
+                if (!validExtensions.includes(fileExtension)) {
+                    alert('対応していないファイル形式です。Excelファイル(.xlsx, .xls)を選択してください。');
+                    return;
+                }
+
+                currentFile = file;
+                selectedFileName.textContent = file.name;
+                selectedFileName.classList.remove('hidden');
+                
+                // Enable button with styling
+                convertBtn.disabled = false;
+                convertBtn.classList.remove('bg-slate-300', 'text-slate-500', 'cursor-not-allowed');
+                convertBtn.classList.add('bg-accent', 'text-white', 'hover:bg-accentHover', 'shadow-md');
+            }
+
+            // --- Conversion Process ---
+            convertBtn.addEventListener('click', async () => {
+                if (!currentFile) return;
+
+                // Show progress UI
+                progressOverlay.classList.remove('hidden');
+                // Trigger reflow to apply opacity transition
+                void progressOverlay.offsetWidth;
+                progressOverlay.classList.remove('opacity-0');
+
+                try {
+                    // Read Excel File
+                    const arrayBuffer = await currentFile.arrayBuffer();
+                    const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+                    const zip = new JSZip();
+
+                    const sheetNames = workbook.SheetNames;
+                    const totalSheets = sheetNames.length;
+
+                    if (totalSheets === 0) {
+                        throw new Error('シートが見つかりませんでした。');
+                    }
+
+                    // Process each sheet
+                    for (let i = 0; i < totalSheets; i++) {
+                        const sheetName = sheetNames[i];
+                        const worksheet = workbook.Sheets[sheetName];
+                        
+                        // Update Progress UI
+                        const percentage = Math.round(((i) / totalSheets) * 100);
+                        progressBar.style.width = `${percentage}%`;
+                        progressText.textContent = `シート変換中 (${i + 1}/${totalSheets}): ${sheetName}`;
+
+                        // Convert sheet to HTML table string
+                        let htmlStr = XLSX.utils.sheet_to_html(worksheet);
+                        
+                        // Skip if sheet is completely empty
+                        if (!htmlStr || htmlStr.indexOf('<tr>') === -1) {
+                            continue;
+                        }
+
+                        // Create a temporary container to render the HTML
+                        const container = document.createElement('div');
+                        container.className = 'pdf-print-container font-sans';
+                        container.innerHTML = `
+                            <h2 style="font-size: 18px; margin-bottom: 15px; color: #1e293b; border-bottom: 2px solid #0f766e; padding-bottom: 5px;">
+                                シート名: ${sheetName}
+                            </h2>
+                            ${htmlStr}
+                        `;
+                        
+                        document.body.appendChild(container);
+
+                        // DOMの描画が完了するのを少しだけ待機する (白紙対策)
+                        await new Promise(resolve => setTimeout(resolve, 100));
+
+                        // PDF Generation Options
+                        const opt = {
+                            margin:       [15, 15, 15, 15],
+                            filename:     `${sheetName}.pdf`,
+                            image:        { type: 'jpeg', quality: 0.98 },
+                            html2canvas:  { 
+                                scale: 2, 
+                                useCORS: true, 
+                                logging: false,
+                                scrollY: 0, // スクロール位置による白紙化を防止
+                                windowWidth: document.documentElement.offsetWidth
+                            },
+                            jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+                        };
+
+                        // Await html2pdf promise to get the Blob
+                        const pdfBlob = await html2pdf().set(opt).from(container).output('blob');
+                        
+                        // Add PDF to ZIP
+                        zip.file(`${sheetName}.pdf`, pdfBlob);
+
+                        // Cleanup container
+                        document.body.removeChild(container);
+                    }
+
+                    // Finalize ZIP
+                    progressText.textContent = 'ZIPファイルを作成中...';
+                    progressBar.style.width = '100%';
+
+                    const zipBlob = await zip.generateAsync({ type: 'blob' });
+                    
+                    // Trigger Download
+                    const originalName = currentFile.name.substring(0, currentFile.name.lastIndexOf('.'));
+                    const downloadUrl = URL.createObjectURL(zipBlob);
+                    const a = document.createElement('a');
+                    a.href = downloadUrl;
+                    a.download = `${originalName}_PDFs.zip`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(downloadUrl);
+
+                    // Show Success
+                    setTimeout(() => {
+                        progressOverlay.classList.add('opacity-0');
+                        successOverlay.classList.remove('hidden');
+                        void successOverlay.offsetWidth;
+                        successOverlay.classList.remove('opacity-0');
+                        setTimeout(() => progressOverlay.classList.add('hidden'), 300);
+                    }, 500);
+
+                } catch (error) {
+                    console.error('Error during conversion:', error);
+                    alert('エラーが発生しました: ' + error.message);
+                    
+                    // Hide progress and reset
+                    progressOverlay.classList.add('opacity-0');
+                    setTimeout(() => progressOverlay.classList.add('hidden'), 300);
+                }
+            });
+
+            // --- Reset Logic ---
+            resetBtn.addEventListener('click', () => {
+                successOverlay.classList.add('opacity-0');
+                
+                setTimeout(() => {
+                    successOverlay.classList.add('hidden');
+                    // Reset inputs
+                    currentFile = null;
+                    fileInput.value = '';
+                    selectedFileName.textContent = '';
+                    selectedFileName.classList.add('hidden');
+                    
+                    // Reset button
+                    convertBtn.disabled = true;
+                    convertBtn.className = 'ripple w-full sm:w-auto px-8 py-3 bg-slate-300 text-slate-500 rounded-lg font-medium shadow-sm cursor-not-allowed transition-all duration-300';
+                    
+                    // Reset progress bar
+                    progressBar.style.width = '0%';
+                }, 300);
+            });
+        });
+    </script>
+</body>
+</html>
